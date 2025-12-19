@@ -1,0 +1,13 @@
+# Dependencies
+node_modules
+
+# Expo
+.expo
+.expo-shared
+
+# Build outputs
+dist
+
+# Environment variables
+.env
+.env.*
