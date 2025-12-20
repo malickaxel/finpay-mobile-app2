@@ -1,13 +1,15 @@
-import React, { useState } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { NavigationContainer } from '@react-navigation/native'
 import { createNativeStackNavigator } from '@react-navigation/native-stack'
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { StatusBar } from 'expo-status-bar'
 import { Ionicons } from '@expo/vector-icons'
-import { Image } from 'react-native'
+import { Image, ActivityIndicator, View } from 'react-native'
+import AsyncStorage from '@react-native-async-storage/async-storage'
 import { UserProvider } from './contexts/UserContext'
 import { DataProvider } from './contexts/DataContext'
+import * as Notifications from 'expo-notifications'
 
 // Auth Screens
 import PhoneInputScreen from './screens/auth/PhoneInputScreen'
@@ -27,6 +29,17 @@ import SimulatorScreen from './screens/main/SimulatorScreen'
 import ChallengesScreen from './screens/main/ChallengesScreen'
 import CategorizationScreen from './screens/main/CategorizationScreen'
 import NotificationsScreen from './screens/main/NotificationsScreen'
+
+// Configure notifications to show alerts even when the app is in foreground
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldShowAlert: false, // Deprecated, using banners/list instead
+    shouldPlaySound: true,
+    shouldSetBadge: false,
+    shouldShowBanner: true,
+    shouldShowList: true,
+  }),
+});
 
 const Stack = createNativeStackNavigator()
 const Tab = createBottomTabNavigator()
@@ -106,55 +119,150 @@ function MainTabs() {
   )
 }
 
+const AUTH_STORAGE_KEY = '@finpay:auth_state'
+const ONBOARDING_STORAGE_KEY = '@finpay:onboarding_completed'
+
 export default function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(false)
   const [hasCompletedOnboarding, setHasCompletedOnboarding] = useState(false)
+  const [isLoading, setIsLoading] = useState(true)
+  const navigationRef = useRef<any>(null)
+
+  // Charger l'état d'authentification au démarrage
+  useEffect(() => {
+    loadAuthState()
+  }, [])
+
+  // Handle notification clicks
+  useEffect(() => {
+    const handleNotificationResponse = (response: Notifications.NotificationResponse) => {
+      const data = response.notification.request.content.data;
+      if (data.type === 'shadow_invest_trigger') {
+        // Use a small delay to ensure navigation is ready
+        setTimeout(() => {
+          navigationRef.current?.navigate('MainApp', {
+            screen: 'HomeTabs',
+            params: {
+              screen: 'Investir',
+              params: {
+                trigger: data.trigger,
+                isAuto: data.isAuto,
+                autoShowShadowInvest: !data.isAuto // Only show modal if NOT auto
+              }
+            }
+          });
+        }, 500);
+      }
+    };
+
+    // Listener for when app is running
+    const subscription = Notifications.addNotificationResponseReceivedListener(handleNotificationResponse);
+
+    // Check for initial notification on cold start
+    Notifications.getLastNotificationResponseAsync().then(response => {
+      if (response) {
+        handleNotificationResponse(response);
+      }
+    });
+
+    return () => subscription.remove();
+  }, [isLoading]);
+
+  const loadAuthState = async () => {
+    try {
+      const [authState, onboardingState] = await Promise.all([
+        AsyncStorage.getItem(AUTH_STORAGE_KEY),
+        AsyncStorage.getItem(ONBOARDING_STORAGE_KEY),
+      ])
+
+      if (authState === 'true') {
+        setIsAuthenticated(true)
+      }
+
+      if (onboardingState === 'true') {
+        setHasCompletedOnboarding(true)
+      }
+    } catch (error) {
+      console.error('Error loading auth state:', error)
+    } finally {
+      setIsLoading(false)
+    }
+  }
+
+  const handleAuthComplete = async () => {
+    try {
+      await AsyncStorage.setItem(AUTH_STORAGE_KEY, 'true')
+      setIsAuthenticated(true)
+    } catch (error) {
+      console.error('Error saving auth state:', error)
+    }
+  }
+
+  const handleOnboardingComplete = async () => {
+    try {
+      await AsyncStorage.setItem(ONBOARDING_STORAGE_KEY, 'true')
+      setHasCompletedOnboarding(true)
+    } catch (error) {
+      console.error('Error saving onboarding state:', error)
+    }
+  }
+
+  // Afficher un loader pendant le chargement
+  if (isLoading) {
+    return (
+      <SafeAreaProvider>
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#F9FAFB' }}>
+          <ActivityIndicator size="large" color="#FF6B35" />
+        </View>
+      </SafeAreaProvider>
+    )
+  }
 
   return (
     <SafeAreaProvider>
       <UserProvider>
-        <DataProvider>
-          <NavigationContainer>
-          <StatusBar style="auto" />
+        <DataProvider isAuthenticated={isAuthenticated}>
+          <NavigationContainer ref={navigationRef}>
+            <StatusBar style="auto" />
 
-        <Stack.Navigator screenOptions={{ headerShown: false }}>
-          {!isAuthenticated ? (
-            <>
-              <Stack.Screen name="PhoneInput">
-                {(props) => (
-                  <PhoneInputScreen {...props} onComplete={() => {}} />
-                )}
-              </Stack.Screen>
+            <Stack.Navigator screenOptions={{ headerShown: false }}>
+              {!isAuthenticated ? (
+                <>
+                  <Stack.Screen name="PhoneInput">
+                    {(props: any) => (
+                      <PhoneInputScreen {...props} onComplete={() => { }} />
+                    )}
+                  </Stack.Screen>
 
-              <Stack.Screen name="OTP">
-                {(props) => (
-                  <OTPScreen {...props} onComplete={() => {}} />
-                )}
-              </Stack.Screen>
+                  <Stack.Screen name="OTP">
+                    {(props: any) => (
+                      <OTPScreen {...props} onComplete={() => { }} />
+                    )}
+                  </Stack.Screen>
 
-              <Stack.Screen name="NameInput">
-                {(props) => (
-                  <NameInputScreen
-                    {...props}
-                    onComplete={() => setIsAuthenticated(true)}
-                  />
-                )}
-              </Stack.Screen>
-            </>
-          ) : !hasCompletedOnboarding ? (
-            <Stack.Screen name="Onboarding">
-              {(props) => (
-                <OnboardingScreen
-                  {...props}
-                  onComplete={() => setHasCompletedOnboarding(true)}
-                />
+                  <Stack.Screen name="NameInput">
+                    {(props: any) => (
+                      <NameInputScreen
+                        {...props}
+                        onComplete={handleAuthComplete}
+                      />
+                    )}
+                  </Stack.Screen>
+                </>
+              ) : !hasCompletedOnboarding ? (
+                <Stack.Screen name="Onboarding">
+                  {(props: any) => (
+                    <OnboardingScreen
+                      {...props}
+                      onComplete={handleOnboardingComplete}
+                    />
+                  )}
+                </Stack.Screen>
+              ) : (
+                <Stack.Screen name="MainApp" component={MainStackNavigator} />
               )}
-            </Stack.Screen>
-          ) : (
-            <Stack.Screen name="MainApp" component={MainStackNavigator} />
-          )}
-        </Stack.Navigator>
-      </NavigationContainer>
+            </Stack.Navigator>
+          </NavigationContainer>
         </DataProvider>
       </UserProvider>
     </SafeAreaProvider>

@@ -11,17 +11,52 @@
       "resizeMode": "contain",
       "backgroundColor": "#1E1E2D"
     },
-    "assetBundlePatterns": ["**/*"],
+    "assetBundlePatterns": [
+      "**/*"
+    ],
+    "plugins": [
+      [
+        "expo-location",
+        {
+          "locationAlwaysAndWhenInUsePermission": "Shadow Invest utilise votre localisation pour vous suggérer des investissements quand vous êtes près de lieux choisis même en arrière-plan.",
+          "isAndroidBackgroundLocationEnabled": true
+        }
+      ],
+      "expo-task-manager",
+      "expo-asset"
+    ],
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.finpay.app"
+      "bundleIdentifier": "com.hackathon2025.finpay",
+      "infoPlist": {
+        "UIBackgroundModes": [
+          "location",
+          "fetch"
+        ]
+      },
+      "NSLocationAlwaysAndWhenInUseUsageDescription": "Shadow Invest utilise votre localisation pour vous suggérer des investissements quand vous êtes près de lieux choisis même en arrière-plan.",
+      "NSLocationWhenInUseUsageDescription": "Shadow Invest utilise votre localisation pour vous suggérer des investissements.",
+      "NSLocationAlwaysUsageDescription": "Shadow Invest utilise votre localisation pour vous suggérer des investissements même en arrière-plan.",
+      "appleTeamId": "9AJXTCW4DW"
     },
+    "appleTeamId": "9AJXTCW4DW",
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#1E1E2D"
       },
-      "package": "com.finpay.app"
+      "package": "com.finpay.app",
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_BACKGROUND_LOCATION",
+        "FOREGROUND_SERVICE",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_BACKGROUND_LOCATION",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_LOCATION"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"

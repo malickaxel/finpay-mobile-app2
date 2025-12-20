@@ -1,10 +1,11 @@
 "use client"
 
 import { useState } from "react"
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, SafeAreaView, StatusBar, Keyboard, KeyboardAvoidingView, Platform, TouchableWithoutFeedback } from "react-native"
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, SafeAreaView, StatusBar, Keyboard, KeyboardAvoidingView, Platform, TouchableWithoutFeedback, ScrollView } from "react-native"
 import { Ionicons } from "@expo/vector-icons"
 import { useNavigation } from "@react-navigation/native"
 import { useUser } from "../../contexts/UserContext"
+import { useData } from "../../contexts/DataContext"
 
 interface NameInputScreenProps {
   onComplete: () => void
@@ -12,13 +13,17 @@ interface NameInputScreenProps {
 
 export default function NameInputScreen({ onComplete }: NameInputScreenProps) {
   const [name, setName] = useState("")
+  const [balanceInput, setBalanceInput] = useState("")
   const navigation = useNavigation()
   const { setUserName } = useUser()
+  const { setBalance } = useData()
 
   const handleValidate = () => {
     Keyboard.dismiss()
-    if (name.trim().length > 0) {
+    const amount = parseFloat(balanceInput) || 0
+    if (name.trim().length > 0 && balanceInput.length > 0) {
       setUserName(name.trim())
+      setBalance(amount)
       onComplete()
     }
   }
@@ -27,6 +32,8 @@ export default function NameInputScreen({ onComplete }: NameInputScreenProps) {
     Keyboard.dismiss()
     navigation.goBack()
   }
+
+  const isFormValid = name.trim().length > 0 && balanceInput.length > 0
 
   return (
     <SafeAreaView style={styles.container}>
@@ -37,36 +44,46 @@ export default function NameInputScreen({ onComplete }: NameInputScreenProps) {
         keyboardVerticalOffset={Platform.OS === "ios" ? 0 : 20}
       >
         <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
-          <View style={styles.content}>
-            <TouchableOpacity style={styles.backButton} onPress={handleBack}>
-              <Ionicons name="chevron-back" size={28} color="#1E1E2D" />
-            </TouchableOpacity>
+          <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+            <View style={styles.content}>
+              <TouchableOpacity style={styles.backButton} onPress={handleBack}>
+                <Ionicons name="chevron-back" size={28} color="#1E1E2D" />
+              </TouchableOpacity>
 
-            <Text style={styles.title}>Bienvenue sur Finpay</Text>
-            <Text style={styles.subtitle}>Apprenons à nous connaitre ! Veuillez entrer votre nom complet</Text>
+              <Text style={styles.title}>Bienvenue sur Finpay</Text>
+              <Text style={styles.subtitle}>Apprenons à nous connaitre ! Veuillez entrer vos informations pour commencer.</Text>
 
-            <Text style={styles.label}>Entrez votre nom complet</Text>
+              <Text style={styles.label}>Votre nom complet</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Ex: Malick Axel"
+                value={name}
+                onChangeText={setName}
+                autoCapitalize="words"
+                autoCorrect={false}
+                returnKeyType="next"
+              />
 
-            <TextInput
-              style={styles.input}
-              placeholder="Nom complet"
-              value={name}
-              onChangeText={setName}
-              autoCapitalize="words"
-              autoCorrect={false}
-              returnKeyType="done"
-              blurOnSubmit={true}
-              onSubmitEditing={handleValidate}
-            />
+              <Text style={styles.label}>Votre solde Mobile Money actuel (FCFA)</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Ex: 50000"
+                value={balanceInput}
+                onChangeText={setBalanceInput}
+                keyboardType="numeric"
+                returnKeyType="done"
+                onSubmitEditing={handleValidate}
+              />
 
-            <TouchableOpacity
-              style={[styles.button, name.trim().length === 0 && styles.buttonDisabled]}
-              onPress={handleValidate}
-              disabled={name.trim().length === 0}
-            >
-              <Text style={styles.buttonText}>Valider</Text>
-            </TouchableOpacity>
-          </View>
+              <TouchableOpacity
+                style={[styles.button, !isFormValid && styles.buttonDisabled]}
+                onPress={handleValidate}
+                disabled={!isFormValid}
+              >
+                <Text style={styles.buttonText}>Valider</Text>
+              </TouchableOpacity>
+            </View>
+          </ScrollView>
         </TouchableWithoutFeedback>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -142,5 +159,8 @@ const styles = StyleSheet.create({
     color: "#FFFFFF",
     fontSize: 16,
     fontWeight: "600",
+  },
+  scrollContent: {
+    flexGrow: 1,
   },
 })

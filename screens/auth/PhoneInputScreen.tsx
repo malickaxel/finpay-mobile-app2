@@ -4,6 +4,7 @@ import { useState } from "react"
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, SafeAreaView, StatusBar, Keyboard, KeyboardAvoidingView, Platform, TouchableWithoutFeedback, Image } from "react-native"
 import { useNavigation } from "@react-navigation/native"
 import { useUser } from "../../contexts/UserContext"
+import AsyncStorage from "@react-native-async-storage/async-storage"
 
 interface PhoneInputScreenProps {
   onComplete: () => void
@@ -19,6 +20,21 @@ export default function PhoneInputScreen({ onComplete }: PhoneInputScreenProps) 
     if (phoneNumber.length >= 8) {
       setUserPhoneNumber(phoneNumber)
       navigation.navigate("OTP" as never)
+    }
+  }
+
+  // DEV ONLY: Bypass auth for development
+  const handleDevSkipAuth = async () => {
+    try {
+      await AsyncStorage.setItem('@finpay:auth_state', 'true')
+      await AsyncStorage.setItem('@finpay:onboarding_completed', 'true')
+      // Recharger pour appliquer les changements
+      if (__DEV__) {
+        const { DevSettings } = require('react-native')
+        DevSettings.reload()
+      }
+    } catch (error) {
+      console.error('Error skipping auth:', error)
     }
   }
 
@@ -68,6 +84,16 @@ export default function PhoneInputScreen({ onComplete }: PhoneInputScreenProps) 
             >
               <Text style={styles.buttonText}>Se Connecter</Text>
             </TouchableOpacity>
+
+            {/* DEV ONLY: Skip Auth Button */}
+            {/* {__DEV__ && (
+              <TouchableOpacity
+                style={styles.devButton}
+                onPress={handleDevSkipAuth}
+              >
+                <Text style={styles.devButtonText}>🚀 DEV: Bypass Auth</Text>
+              </TouchableOpacity>
+            )} */}
           </View>
         </TouchableWithoutFeedback>
       </KeyboardAvoidingView>
@@ -154,5 +180,19 @@ const styles = StyleSheet.create({
     color: "#FFFFFF",
     fontSize: 16,
     fontWeight: "600",
+  },
+  devButton: {
+    backgroundColor: "#FF6B35",
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: "center",
+    marginTop: 12,
+    borderWidth: 2,
+    borderColor: "#FF8C5A",
+  },
+  devButtonText: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontWeight: "700",
   },
 })

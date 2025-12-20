@@ -1,7 +1,13 @@
 "use client"
 
-import React, { createContext, useContext, useState, useEffect, ReactNode } from "react"
+import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from "react"
 import AsyncStorage from "@react-native-async-storage/async-storage"
+import { Platform } from 'react-native'
+import Constants, { ExecutionEnvironment } from 'expo-constants'
+import { ShadowInvestSettings as NewShadowInvestSettings, ShadowInvestRule, LocationRule, RuleTriggerEvent, getMotivationalMessage } from "../types/shadowInvest"
+import { startLocationMonitoring, startWeatherMonitoring, sendRuleTriggerNotification, LOCATION_TASK_NAME } from "../services/shadowInvestMonitor"
+import * as TaskManager from 'expo-task-manager'
+import * as Location from 'expo-location'
 
 // Types
 export interface Challenge {
@@ -65,6 +71,7 @@ export interface BudgetCategory {
   color: string
 }
 
+// Legacy interface for backward compatibility
 export interface ShadowInvestSettings {
   enabled: boolean
   maxAmountPerDay: number
@@ -76,27 +83,30 @@ export interface ShadowInvestSettings {
   todayInvested?: number
 }
 
+// Export the new type as well
+export type { NewShadowInvestSettings, ShadowInvestRule }
+
 interface DataContextType {
   // Challenges
   challenges: Challenge[]
   setChallenges: (challenges: Challenge[]) => void
   updateChallenge: (id: string, updates: Partial<Challenge>) => void
-  
+
   // Transactions
   transactions: Transaction[]
   setTransactions: (transactions: Transaction[]) => void
   addTransaction: (transaction: Transaction) => void
-  
+
   // Badges
   badges: Badge[]
   setBadges: (badges: Badge[]) => void
   earnBadge: (badgeId: string) => void
-  
+
   // Investments
   investments: Investment[]
   setInvestments: (investments: Investment[]) => void
   addInvestment: (investment: Investment) => void
-  
+
   // Notifications
   notifications: Notification[]
   setNotifications: (notifications: Notification[]) => void
@@ -104,20 +114,33 @@ interface DataContextType {
   markNotificationAsRead: (id: string) => void
   deleteNotification: (id: string) => void
   deleteAllNotifications: () => void
-  
+
   // Budget
   budgetCategories: BudgetCategory[]
   setBudgetCategories: (categories: BudgetCategory[]) => void
   updateBudgetCategory: (id: string, updates: Partial<BudgetCategory>) => void
-  
-  // Shadow Invest
+
+  // Shadow Invest (legacy)
   shadowInvestSettings: ShadowInvestSettings
   setShadowInvestSettings: (settings: ShadowInvestSettings) => void
-  
+
+  // Shadow Invest V2 (rule-based)
+  shadowInvestRules: ShadowInvestRule[]
+  setShadowInvestRules: (rules: ShadowInvestRule[]) => void
+  addShadowInvestRule: (rule: ShadowInvestRule) => void
+  updateShadowInvestRule: (id: string, updates: Partial<ShadowInvestRule>) => void
+  deleteShadowInvestRule: (id: string) => void
+  shadowInvestEnabled: boolean
+  setShadowInvestEnabled: (enabled: boolean) => void
+
   // Balance
   balance: number
   setBalance: (balance: number) => void
-  
+
+  // Logs for monitoring
+  logs: string[]
+  addLog: (message: string) => void
+
   // Loading
   isLoading: boolean
 }
@@ -132,10 +155,12 @@ const STORAGE_KEYS = {
   NOTIFICATIONS: "@finpay:notifications",
   BUDGET: "@finpay:budget",
   SHADOW_INVEST: "@finpay:shadowInvest",
+  SHADOW_INVEST_RULES: "@finpay:shadowInvestRules",
+  SHADOW_INVEST_ENABLED: "@finpay:shadowInvestEnabled",
   BALANCE: "@finpay:balance",
 }
 
-export function DataProvider({ children }: { children: ReactNode }) {
+export function DataProvider({ children, isAuthenticated }: { children: ReactNode, isAuthenticated?: boolean }) {
   const [challenges, setChallengesState] = useState<Challenge[]>([])
   const [transactions, setTransactionsState] = useState<Transaction[]>([])
   const [badges, setBadgesState] = useState<Badge[]>([])
@@ -144,13 +169,16 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [budgetCategories, setBudgetCategoriesState] = useState<BudgetCategory[]>([])
   const [shadowInvestSettings, setShadowInvestSettingsState] = useState<ShadowInvestSettings>({
     enabled: true,
-    maxAmountPerDay: 1000,
-    minAmount: 100,
-    maxAmount: 500,
+    maxAmountPerDay: 10000,
+    minAmount: 1,
+    maxAmount: 5000,
     locations: ["Restaurant", "Supermarket", "Shopping"],
     contexts: ["Before spending", "After transaction"],
   })
+  const [shadowInvestRules, setShadowInvestRulesState] = useState<ShadowInvestRule[]>([])
+  const [shadowInvestEnabled, setShadowInvestEnabledState] = useState<boolean>(true)
   const [balance, setBalanceState] = useState<number>(47000)
+  const [logs, setLogs] = useState<string[]>([])
   const [isLoading, setIsLoading] = useState(true)
 
   // Load data on mount
@@ -163,7 +191,227 @@ export function DataProvider({ children }: { children: ReactNode }) {
     if (!isLoading) {
       saveAllData()
     }
-  }, [challenges, transactions, badges, investments, notifications, budgetCategories, shadowInvestSettings, balance, isLoading])
+  }, [challenges, transactions, badges, investments, notifications, budgetCategories, shadowInvestSettings, shadowInvestRules, shadowInvestEnabled, balance, isLoading])
+
+  // Shadow Invest Monitoring
+  const rulesRef = useRef(shadowInvestRules);
+
+  // Update rulesRef whenever shadowInvestRules changes
+  useEffect(() => {
+    rulesRef.current = shadowInvestRules;
+  }, [shadowInvestRules]);
+
+  useEffect(() => {
+    let locationSubscription: any = null;
+    let weatherInterval: any = null;
+
+    const startMonitoring = async () => {
+      // ONLY start monitoring if user is authenticated AND Shadow Invest is enabled
+      if (isAuthenticated && shadowInvestEnabled && shadowInvestRules.length > 0) {
+        console.log("[ShadowInvest] Starting monitoring services (Authenticated)...");
+
+        // 1. Location Monitoring
+        locationSubscription = await startLocationMonitoring(
+          shadowInvestRules,
+          async (trigger: RuleTriggerEvent) => {
+            const rule = rulesRef.current.find(r => r.id === trigger.ruleId);
+
+            // Cooldown check (10 minutes as requested by user)
+            if (rule?.lastTriggered) {
+              const lastTriggered = new Date(rule.lastTriggered).getTime();
+              const now = Date.now();
+              const cooldownMs = 10 * 60 * 1000;
+              if (now - lastTriggered < cooldownMs) {
+                const remainingSec = Math.ceil((cooldownMs - (now - lastTriggered)) / 1000);
+                const remainingMin = Math.ceil(remainingSec / 60);
+                console.log(`[ShadowInvest] Cooldown active for "${rule.name}" (${remainingMin}m remaining)`);
+                return;
+              }
+            }
+
+            // Calculate small change from balance if needed (remainder relative to 1000)
+            let finalTrigger = { ...trigger };
+            const config = rule?.config as any;
+            if (config?.investmentMode === 'small_change') {
+              const smallChange = balance % 1000;
+              finalTrigger.suggestedAmount = smallChange > 0 ? smallChange : 500;
+            }
+
+            const isAuto = rule?.executionMode === 'auto';
+            const amount = finalTrigger.suggestedAmount || 500;
+
+            if (isAuto && balance >= amount && rule) {
+              // AUTO INVEST
+              setBalance(balance - amount);
+              addInvestment({
+                id: Date.now().toString(),
+                type: rule.name,
+                amount: amount,
+                date: new Date().toISOString(),
+                status: 'completed',
+                shadowInvest: true,
+                context: rule.type === 'location' ? (rule.config as any).placeName : 'Automatique'
+              });
+
+              sendRuleTriggerNotification(finalTrigger, rule, true);
+              addNotification({
+                title: `✅ Investissement Auto : ${rule.name}`,
+                message: `Nous avons investi ${amount} FCFA pour vous à ${rule.type === 'location' ? (rule.config as any).placeName : 'proximité'} !`,
+                type: "investment",
+                read: false,
+              });
+              addLog(`Auto-Invest: ${rule.name} - ${amount} FCFA`);
+            } else {
+              // MANUAL / REMINDER
+              if (rule) {
+                sendRuleTriggerNotification(finalTrigger, rule, false);
+                addNotification({
+                  title: `🎯 ${finalTrigger.ruleName}`,
+                  message: getMotivationalMessage(rule, amount, finalTrigger.context),
+                  type: "investment",
+                  read: false,
+                });
+              }
+            }
+
+            addLog(`Déclenché (${rule?.type}): ${finalTrigger.ruleName}`);
+            updateShadowInvestRule(finalTrigger.ruleId, {
+              triggerCount: (rule?.triggerCount || 0) + 1,
+              lastTriggered: new Date().toISOString()
+            });
+          }
+        );
+
+        // 2. Weather Monitoring
+        weatherInterval = await startWeatherMonitoring(
+          shadowInvestRules,
+          async (trigger: RuleTriggerEvent) => {
+            const rule = rulesRef.current.find(r => r.id === trigger.ruleId);
+
+            // Cooldown check (weather check every 30m, but rule might have specific needs)
+            if (rule?.lastTriggered) {
+              const lastTriggered = new Date(rule.lastTriggered).getTime();
+              const now = Date.now();
+              const cooldownMs = 10 * 60 * 1000;
+              if (now - lastTriggered < cooldownMs) return;
+            }
+
+            let finalTrigger = { ...trigger };
+            const config = rule?.config as any;
+            if (config?.investmentMode === 'small_change') {
+              const smallChange = balance % 1000;
+              finalTrigger.suggestedAmount = smallChange > 0 ? smallChange : 500;
+            }
+
+            const isAuto = rule?.executionMode === 'auto';
+            const amount = finalTrigger.suggestedAmount || 500;
+
+            if (isAuto && balance >= amount && rule) {
+              // AUTO INVEST
+              setBalance(balance - amount);
+              addInvestment({
+                id: Date.now().toString(),
+                type: rule.name,
+                amount: amount,
+                date: new Date().toISOString(),
+                status: 'completed' as const,
+                shadowInvest: true,
+                context: 'Météo'
+              });
+
+              sendRuleTriggerNotification(finalTrigger, rule, true);
+              addNotification({
+                title: `✅ Investissement Auto : ${rule.name}`,
+                message: `Comme il pleut/fait chaud, nous avons investi ${amount} FCFA pour vous ! 🎉`,
+                type: "investment",
+                read: false,
+              });
+              addLog(`Auto-Invest: ${rule.name} - ${amount} FCFA`);
+            } else {
+              // MANUAL / REMINDER
+              if (rule) {
+                sendRuleTriggerNotification(finalTrigger, rule, false);
+                addNotification({
+                  title: `🎯 ${finalTrigger.ruleName}`,
+                  message: getMotivationalMessage(rule, amount, finalTrigger.context),
+                  type: "investment",
+                  read: false,
+                });
+              }
+            }
+
+            addLog(`Déclenché (Météo): ${finalTrigger.ruleName}`);
+            updateShadowInvestRule(finalTrigger.ruleId, {
+              triggerCount: (rule?.triggerCount || 0) + 1,
+              lastTriggered: new Date().toISOString()
+            });
+          }
+        );
+        // 3. Background Monitoring
+        try {
+          const isTaskManagerAvailable = await TaskManager.isAvailableAsync();
+
+          // Sur iOS, Expo Go ne supporte pas le background location car il n'a pas les clés Info.plist nécessaires.
+          // On ne tente l'activation que si on n'est pas dans Expo Go ou si on est sur Android.
+          const isExpoGo = Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
+          const shouldSkipBG = Platform.OS === 'ios' && isExpoGo;
+
+          if (isTaskManagerAvailable && !shouldSkipBG) {
+            const { status: bgStatus } = await Location.requestBackgroundPermissionsAsync();
+            if (bgStatus === 'granted') {
+              await Location.startLocationUpdatesAsync(LOCATION_TASK_NAME, {
+                accuracy: Location.Accuracy.High,
+                timeInterval: 15000,
+                distanceInterval: 10,
+                foregroundService: {
+                  notificationTitle: "Shadow Invest actif",
+                  notificationBody: "Optimisation de vos investissements en cours.",
+                  notificationColor: "#FF6B35"
+                },
+                pausesUpdatesAutomatically: false,
+              });
+              console.log("[ShadowInvest] Background location updates started");
+            } else {
+              console.log("[ShadowInvest] Background location permission denied");
+            }
+          } else if (shouldSkipBG) {
+            console.log("[ShadowInvest] Expo Go iOS détecté : le suivi en arrière-plan nécessite un 'Development Build' complet pour fonctionner.");
+          } else {
+            console.log("[ShadowInvest] TaskManager not available, skipping background updates");
+          }
+        } catch (e) {
+          console.error("[ShadowInvest] Could not start background updates:", e);
+        }
+      }
+    };
+
+    startMonitoring();
+
+    return () => {
+      if (locationSubscription) {
+        console.log("[ShadowInvest] Stopping location monitoring...");
+        locationSubscription.remove();
+      }
+      if (weatherInterval) {
+        console.log("[ShadowInvest] Stopping weather monitoring...");
+        clearInterval(weatherInterval);
+      }
+
+      // Stop background updates as well
+      const stopBackground = async () => {
+        try {
+          const isRegistered = await TaskManager.isTaskRegisteredAsync(LOCATION_TASK_NAME);
+          if (isRegistered) {
+            await Location.stopLocationUpdatesAsync(LOCATION_TASK_NAME);
+            console.log("[ShadowInvest] Background location updates stopped");
+          }
+        } catch (e) {
+          // Task might not be registered
+        }
+      };
+      stopBackground();
+    };
+  }, [shadowInvestEnabled, shadowInvestRules.length, isAuthenticated]);
 
   const loadAllData = async () => {
     try {
@@ -175,6 +423,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
         notificationsData,
         budgetData,
         shadowInvestData,
+        shadowInvestRulesData,
+        shadowInvestEnabledData,
         balanceData,
       ] = await Promise.all([
         AsyncStorage.getItem(STORAGE_KEYS.CHALLENGES),
@@ -184,6 +434,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
         AsyncStorage.getItem(STORAGE_KEYS.NOTIFICATIONS),
         AsyncStorage.getItem(STORAGE_KEYS.BUDGET),
         AsyncStorage.getItem(STORAGE_KEYS.SHADOW_INVEST),
+        AsyncStorage.getItem(STORAGE_KEYS.SHADOW_INVEST_RULES),
+        AsyncStorage.getItem(STORAGE_KEYS.SHADOW_INVEST_ENABLED),
         AsyncStorage.getItem(STORAGE_KEYS.BALANCE),
       ])
 
@@ -209,6 +461,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
         setBudgetCategoriesState(updatedBudget)
       }
       if (shadowInvestData) setShadowInvestSettingsState(JSON.parse(shadowInvestData))
+      if (shadowInvestRulesData) setShadowInvestRulesState(JSON.parse(shadowInvestRulesData))
+      if (shadowInvestEnabledData) setShadowInvestEnabledState(JSON.parse(shadowInvestEnabledData))
       if (balanceData) setBalanceState(parseFloat(balanceData))
 
       // Initialize default data if empty
@@ -248,6 +502,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
         AsyncStorage.setItem(STORAGE_KEYS.NOTIFICATIONS, JSON.stringify(notifications)),
         AsyncStorage.setItem(STORAGE_KEYS.BUDGET, JSON.stringify(budgetCategories)),
         AsyncStorage.setItem(STORAGE_KEYS.SHADOW_INVEST, JSON.stringify(shadowInvestSettings)),
+        AsyncStorage.setItem(STORAGE_KEYS.SHADOW_INVEST_RULES, JSON.stringify(shadowInvestRules)),
+        AsyncStorage.setItem(STORAGE_KEYS.SHADOW_INVEST_ENABLED, JSON.stringify(shadowInvestEnabled)),
         AsyncStorage.setItem(STORAGE_KEYS.BALANCE, balance.toString()),
       ])
     } catch (error) {
@@ -340,6 +596,36 @@ export function DataProvider({ children }: { children: ReactNode }) {
     setShadowInvestSettingsState(settings)
   }
 
+  const setShadowInvestRules = (rules: ShadowInvestRule[]) => {
+    setShadowInvestRulesState(rules)
+  }
+
+  const addShadowInvestRule = (rule: ShadowInvestRule) => {
+    setShadowInvestRulesState((prev) => [...prev, rule])
+  }
+
+  const updateShadowInvestRule = (id: string, updates: Partial<ShadowInvestRule>) => {
+    setShadowInvestRulesState((prev) =>
+      prev.map((rule) =>
+        rule.id === id ? ({ ...rule, ...updates } as ShadowInvestRule) : rule
+      )
+    )
+  }
+
+  const addLog = (message: string) => {
+    const timestamp = new Date().toLocaleTimeString();
+    setLogs((prev) => [`[${timestamp}] ${message}`, ...prev].slice(0, 50));
+    console.log(`[ShadowInvest Log] ${message}`);
+  }
+
+  const deleteShadowInvestRule = (id: string) => {
+    setShadowInvestRulesState((prev) => prev.filter((rule) => rule.id !== id))
+  }
+
+  const setShadowInvestEnabled = (enabled: boolean) => {
+    setShadowInvestEnabledState(enabled)
+  }
+
   const setBalance = (newBalance: number) => {
     setBalanceState(newBalance)
   }
@@ -370,8 +656,17 @@ export function DataProvider({ children }: { children: ReactNode }) {
         updateBudgetCategory,
         shadowInvestSettings,
         setShadowInvestSettings,
+        shadowInvestRules,
+        setShadowInvestRules,
+        addShadowInvestRule,
+        updateShadowInvestRule,
+        deleteShadowInvestRule,
+        shadowInvestEnabled,
+        setShadowInvestEnabled,
         balance,
         setBalance,
+        logs,
+        addLog,
         isLoading,
       }}
     >

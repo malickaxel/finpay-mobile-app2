@@ -3,13 +3,15 @@
 import { useState, useEffect, useRef } from "react"
 import { View, Text, StyleSheet, SafeAreaView, StatusBar, ScrollView, TouchableOpacity, Alert, Switch, TextInput, Modal, KeyboardAvoidingView, Platform } from "react-native"
 import { Ionicons } from "@expo/vector-icons"
-import { useNavigation } from "@react-navigation/native"
+import { useNavigation, useRoute } from "@react-navigation/native"
 import { useData } from "../../contexts/DataContext"
 import * as Location from "expo-location"
 import { reverseGeocode } from "../../services/geocodingService"
+import ShadowInvestCard from "../../components/ShadowInvestCard"
 
 export default function InvestScreen() {
   const navigation = useNavigation() as any
+  const route = useRoute() as any
   const {
     investments,
     addInvestment,
@@ -19,6 +21,9 @@ export default function InvestScreen() {
     setBalance,
     addNotification,
     earnBadge,
+    shadowInvestEnabled,
+    setShadowInvestEnabled,
+    updateShadowInvestRule,
   } = useData()
 
   const [showShadowInvestModal, setShowShadowInvestModal] = useState(false)
@@ -32,9 +37,35 @@ export default function InvestScreen() {
   const [currentPlaceName, setCurrentPlaceName] = useState<string>("")
   const [isGettingLocation, setIsGettingLocation] = useState(false)
   const [locationSubscription, setLocationSubscription] = useState<Location.LocationSubscription | null>(null)
+  const [activeRuleId, setActiveRuleId] = useState<string | null>(null);
+  const [showManualInvestModal, setShowManualInvestModal] = useState(false);
+  const [manualAmount, setManualAmount] = useState("");
+  const [selectedManualType, setSelectedManualType] = useState<any>(null);
   const lastDetectedLocationRef = useRef<string>("")
   const lastPlaceNameRef = useRef<string>("")
   const lastNotificationTimeRef = useRef<number>(0)
+
+  // Handle params from notification click
+  useEffect(() => {
+    if (route.params?.autoShowShadowInvest && route.params?.trigger) {
+      const trigger = route.params.trigger;
+      setShadowAmount(trigger.suggestedAmount?.toString() || "");
+      setSelectedLocation(trigger.context?.placeName || trigger.ruleType);
+      setSelectedContext(trigger.ruleName);
+      setActiveRuleId(trigger.ruleId);
+      setShowShadowInvestModal(true);
+
+      // Clear params to avoid modal reappearing on re-render if not intended
+      navigation.setParams({ autoShowShadowInvest: false, trigger: undefined });
+    } else if (route.params?.isAuto && route.params?.trigger) {
+      const trigger = route.params.trigger;
+      Alert.alert(
+        "Investissement Automatisé",
+        `Tout est en ordre ! Nous avons déjà investi ${trigger.suggestedAmount} FCFA pour vous suite à votre règle "${trigger.ruleName}". 🎉`
+      );
+      navigation.setParams({ isAuto: false, trigger: undefined });
+    }
+  }, [route.params?.autoShowShadowInvest]);
 
   const investmentOptions = [
     {
@@ -109,7 +140,7 @@ export default function InvestScreen() {
       const { latitude, longitude } = location.coords
 
       const locationInfo = await getLocationInfo(latitude, longitude)
-      
+
       setCurrentLocation(locationInfo.locationType)
       setCurrentPlaceName(locationInfo.placeName)
       setSelectedLocation(locationInfo.locationType)
@@ -120,8 +151,16 @@ export default function InvestScreen() {
     }
   }
 
-  // Démarrer le suivi de localisation en temps réel
+  // DÉSACTIVÉ - Ancien système Shadow Invest V1
+  // Remplacé par le nouveau système de règles (Shadow Invest V2)
+  // Les notifications sont maintenant gérées par les règles définies par l'utilisateur
   const startLocationTracking = async () => {
+    // Commenté pour éviter les popups répétés
+    // Le nouveau système Shadow Invest V2 utilise des règles configurables
+    // qui déclenchent des notifications uniquement quand les conditions sont remplies
+    return
+
+    /*
     if (!shadowInvestSettings.enabled) return
 
     try {
@@ -142,19 +181,19 @@ export default function InvestScreen() {
           const locationInfo = await getLocationInfo(latitude, longitude)
           const detectedLocation = locationInfo.locationType
           const placeName = locationInfo.placeName
-          
+
           // Vérifier si c'est une zone appropriée pour Shadow Invest
           const isAppropriateLocation = shadowInvestSettings.locations.includes(detectedLocation)
-          
+
           if (isAppropriateLocation && (detectedLocation !== lastDetectedLocationRef.current || placeName !== lastPlaceNameRef.current)) {
             lastDetectedLocationRef.current = detectedLocation
             lastPlaceNameRef.current = placeName
-            
+
             // Envoyer une notification si on n'a pas déjà envoyé une notification récemment (éviter le spam)
             const now = Date.now()
             if (now - lastNotificationTimeRef.current > 300000) { // 5 minutes minimum entre notifications
               lastNotificationTimeRef.current = now
-              
+
               // Vérifier si on peut investir aujourd'hui
               if (canInvestToday()) {
                 // Ajouter une notification
@@ -215,6 +254,7 @@ export default function InvestScreen() {
     } catch (error) {
       console.error("Erreur de suivi de localisation:", error)
     }
+    */
   }
 
   // Arrêter le suivi de localisation
@@ -358,7 +398,7 @@ Montant suggéré : 50 000 - 200 000 FCFA (maximum)`,
 
   const handleInvestNow = () => {
     if (!selectedInvestmentType) return
-    
+
     const advice = getInvestmentAdvice(selectedInvestmentType.name)
     const amount = advice.minAmount
 
@@ -390,6 +430,7 @@ Montant suggéré : 50 000 - 200 000 FCFA (maximum)`,
               title: "Investissement effectué !",
               message: `Vous avez investi ${amount.toLocaleString()} FCFA dans ${selectedInvestmentType.name}.`,
               type: "investment",
+              read: false,
             })
 
             if (investments.length === 0) {
@@ -411,19 +452,12 @@ Montant suggéré : 50 000 - 200 000 FCFA (maximum)`,
       return
     }
 
-    if (!canInvestToday()) {
-      Alert.alert(
-        "Limite atteinte",
-        `Vous avez déjà investi ${shadowInvestSettings.todayInvested} FCFA aujourd'hui. Limite: ${shadowInvestSettings.maxAmountPerDay} FCFA/jour.`
-      )
-      return
-    }
 
     const amount = parseFloat(shadowAmount) || 0
-    if (amount < shadowInvestSettings.minAmount || amount > shadowInvestSettings.maxAmount) {
+    if (amount <= 0) {
       Alert.alert(
         "Montant invalide",
-        `Le montant doit être entre ${shadowInvestSettings.minAmount} et ${shadowInvestSettings.maxAmount} FCFA.`
+        "Le montant de l'investissement doit être supérieur à 0 FCFA."
       )
       return
     }
@@ -435,14 +469,6 @@ Montant suggéré : 50 000 - 200 000 FCFA (maximum)`,
 
     const today = new Date().toDateString()
     const newTodayInvested = (shadowInvestSettings.todayInvested || 0) + amount
-
-    if (newTodayInvested > shadowInvestSettings.maxAmountPerDay) {
-      Alert.alert(
-        "Limite quotidienne",
-        `Vous ne pouvez investir que ${shadowInvestSettings.maxAmountPerDay - (shadowInvestSettings.todayInvested || 0)} FCFA de plus aujourd'hui.`
-      )
-      return
-    }
 
     // Créer l'investissement
     const investment = {
@@ -471,6 +497,7 @@ Montant suggéré : 50 000 - 200 000 FCFA (maximum)`,
       title: "Shadow Invest réussi !",
       message: `Vous avez investi ${amount} FCFA via Shadow Invest.`,
       type: "investment",
+      read: false,
     })
 
     // Badge
@@ -478,21 +505,72 @@ Montant suggéré : 50 000 - 200 000 FCFA (maximum)`,
       earnBadge("3") // Premier investissement
     }
 
+    // Mettre à jour la règle si elle existe (cooldown)
+    if (activeRuleId) {
+      updateShadowInvestRule(activeRuleId, {
+        lastTriggered: new Date().toISOString()
+      });
+    }
+
     Alert.alert("Investissement effectué !", `Vous avez investi ${amount} FCFA via Shadow Invest.`)
     setShowShadowInvestModal(false)
     setShadowAmount("")
     setSelectedLocation("")
     setSelectedContext("")
+    setActiveRuleId(null)
+  }
+
+  const handleManualInvest = () => {
+    const amount = parseFloat(manualAmount)
+    if (isNaN(amount) || amount <= 0) {
+      Alert.alert("Montant invalide", "Veuillez entrer un montant valide.")
+      return
+    }
+
+    if (amount > balance) {
+      Alert.alert("Solde insuffisant", "Vous n'avez pas assez de fonds pour cet investissement.")
+      return
+    }
+
+    if (!selectedManualType) {
+      Alert.alert("Sélection requise", "Veuillez choisir un type d'investissement.")
+      return
+    }
+
+    const investment = {
+      id: Date.now().toString(),
+      type: selectedManualType.name,
+      amount,
+      date: new Date().toISOString(),
+      status: "completed" as const,
+      shadowInvest: false,
+    }
+
+    addInvestment(investment)
+    setBalance(balance - amount)
+    addNotification({
+      title: "Investissement direct effectué !",
+      message: `Vous avez investi ${amount.toLocaleString()} FCFA dans ${selectedManualType.name}.`,
+      type: "investment",
+      read: false,
+    })
+
+    Alert.alert("Succès", "Votre investissement a été effectué avec succès.")
+    setShowManualInvestModal(false)
+    setManualAmount("")
+    setSelectedManualType(null)
   }
 
   const toggleShadowInvest = (value: boolean) => {
     setShadowInvestSettings({ ...shadowInvestSettings, enabled: value })
+    setShadowInvestEnabled(value)
     addNotification({
       title: value ? "Shadow Invest activé" : "Shadow Invest désactivé",
       message: value
         ? "Shadow Invest est maintenant actif. Vous pouvez investir automatiquement."
         : "Shadow Invest a été désactivé.",
       type: "info",
+      read: false,
     })
   }
 
@@ -521,7 +599,7 @@ Montant suggéré : 50 000 - 200 000 FCFA (maximum)`,
               </View>
             </View>
           </View>
-          
+
           <View style={styles.portfolioStats}>
             <View style={styles.portfolioStatCard}>
               <View style={[styles.portfolioStatIconContainer, { backgroundColor: "rgba(255, 255, 255, 0.15)" }]}>
@@ -559,59 +637,26 @@ Montant suggéré : 50 000 - 200 000 FCFA (maximum)`,
           </View>
         </View>
 
-        {/* Shadow Invest Quick Action */}
-        <View style={styles.shadowInvestCard}>
-          <View style={styles.shadowInvestHeader}>
-            <View style={styles.shadowInvestTitleRow}>
-              <Ionicons name="flash" size={24} color="#FF6B35" />
-              <Text style={styles.shadowInvestTitle}>Shadow Invest</Text>
-            </View>
-            <Switch
-              value={shadowInvestSettings.enabled}
-              onValueChange={toggleShadowInvest}
-              trackColor={{ false: "#E5E5EA", true: "#FF6B35" }}
-              thumbColor="#FFFFFF"
-            />
-          </View>
-          <Text style={styles.shadowInvestDescription}>
-            Investissez automatiquement de petits montants selon votre contexte et localisation.
-          </Text>
-          {locationSubscription && (
-            <View style={styles.locationTrackingIndicator}>
-              <View style={styles.locationDot} />
-              <Text style={styles.locationTrackingText}>
-                Suivi de localisation actif
-              </Text>
-            </View>
-          )}
-          <View style={styles.shadowInvestStats}>
-            <View style={styles.statItem}>
-              <Text style={styles.statLabel}>Aujourd'hui</Text>
-              <Text style={styles.statValue}>
-                {shadowInvestSettings.todayInvested || 0} / {shadowInvestSettings.maxAmountPerDay} FCFA
-              </Text>
-            </View>
-            <View style={styles.statItem}>
-              <Text style={styles.statLabel}>Total Shadow</Text>
-              <Text style={styles.statValue}>
-                {investments
-                  .filter((inv) => inv.shadowInvest)
-                  .reduce((sum, inv) => sum + inv.amount, 0)
-                  .toLocaleString()}{" "}
-                FCFA
-              </Text>
-            </View>
-          </View>
+        {/* Shadow Invest Quick Action - New Enhanced Card */}
+        <ShadowInvestCard />
+
+        {/* Manual Investment Quick Action */}
+        <View style={styles.section}>
           <TouchableOpacity
-            style={[
-              styles.shadowInvestButton,
-              (!shadowInvestSettings.enabled || !canInvestToday()) && styles.shadowInvestButtonDisabled,
-            ]}
-            onPress={() => setShowShadowInvestModal(true)}
-            disabled={!shadowInvestSettings.enabled || !canInvestToday()}
+            style={styles.manualActionCard}
+            onPress={() => {
+              setSelectedManualType(investmentOptions[0]);
+              setShowManualInvestModal(true);
+            }}
           >
-            <Ionicons name="add-circle" size={20} color="#FFFFFF" />
-            <Text style={styles.shadowInvestButtonText}>Investir maintenant</Text>
+            <View style={styles.manualActionIconContainer}>
+              <Ionicons name="add-circle" size={24} color="#FF6B35" />
+            </View>
+            <View style={styles.manualActionContent}>
+              <Text style={styles.manualActionTitle}>Investissement Libre</Text>
+              <Text style={styles.manualActionSubtitle}>Décidez vous-même quel montant investir maintenant</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={20} color="#9CA3AF" />
           </TouchableOpacity>
         </View>
 
@@ -677,6 +722,7 @@ Montant suggéré : 50 000 - 200 000 FCFA (maximum)`,
         )}
       </ScrollView>
 
+
       {/* Shadow Invest Modal */}
       <Modal
         visible={showShadowInvestModal}
@@ -690,175 +736,52 @@ Montant suggéré : 50 000 - 200 000 FCFA (maximum)`,
         >
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Shadow Invest</Text>
+              <View style={styles.shadowInvestTitleRow}>
+                <Ionicons name="flash" size={24} color="#FF6B35" />
+                <Text style={styles.modalTitle}>Shadow Invest</Text>
+              </View>
               <TouchableOpacity onPress={() => setShowShadowInvestModal(false)}>
                 <Ionicons name="close" size={24} color="#1E1E2D" />
               </TouchableOpacity>
             </View>
 
-            <View style={styles.modalBody}>
+            <ScrollView style={styles.modalBody} showsVerticalScrollIndicator={false}>
               <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>Montant (FCFA)</Text>
+                <Text style={styles.inputLabel}>Montant à investir pour cette opportunité</Text>
                 <TextInput
                   style={styles.input}
-                  placeholder={`Entre ${shadowInvestSettings.minAmount} et ${shadowInvestSettings.maxAmount}`}
                   value={shadowAmount}
                   onChangeText={setShadowAmount}
+                  placeholder="Ex: 500"
                   keyboardType="numeric"
+                  placeholderTextColor="#8E8E93"
                 />
-                <Text style={styles.inputHint}>
-                  Limite aujourd'hui: {shadowInvestSettings.maxAmountPerDay - (shadowInvestSettings.todayInvested || 0)} FCFA
+                <Text style={styles.inputHint}>Votre solde actuel : {balance.toLocaleString()} FCFA</Text>
+              </View>
+
+
+              <View style={styles.adviceContent}>
+                <Text style={styles.adviceText}>
+                  Shadow Invest a détecté une opportunité basée sur vos règles. Investir des petits montants régulièrement est la clé d'un patrimoine solide.
                 </Text>
               </View>
 
-              <View style={styles.inputGroup}>
-                <View style={styles.inputLabelRow}>
-                  <Text style={styles.inputLabel}>Localisation</Text>
-                  <TouchableOpacity
-                    onPress={getCurrentLocation}
-                    disabled={isGettingLocation}
-                    style={styles.locationButton}
-                  >
-                    <Ionicons
-                      name={isGettingLocation ? "hourglass-outline" : "location"}
-                      size={18}
-                      color={isGettingLocation ? "#6E6E73" : "#FF6B35"}
-                    />
-                    <Text style={styles.locationButtonText}>
-                      {isGettingLocation ? "Détection..." : "Détecter"}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-                {currentLocation && (
-                  <View style={styles.detectedLocation}>
-                    <Ionicons name="checkmark-circle" size={16} color="#FF6B35" />
-                    <View style={styles.detectedLocationContent}>
-                      <Text style={styles.detectedLocationText}>
-                        {currentPlaceName || currentLocation}
-                      </Text>
-                      <Text style={styles.detectedLocationType}>
-                        Type: {currentLocation}
-                      </Text>
-                    </View>
-                  </View>
-                )}
-                <View style={styles.chipContainer}>
-                  {shadowInvestSettings.locations.map((loc) => (
-                    <TouchableOpacity
-                      key={loc}
-                      style={[
-                        styles.chip,
-                        selectedLocation === loc && styles.chipSelected,
-                      ]}
-                      onPress={() => setSelectedLocation(selectedLocation === loc ? "" : loc)}
-                    >
-                      <Text
-                        style={[
-                          styles.chipText,
-                          selectedLocation === loc && styles.chipTextSelected,
-                        ]}
-                      >
-                        {loc}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-              </View>
-
-              <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>Contexte (optionnel)</Text>
-                <View style={styles.chipContainer}>
-                  {shadowInvestSettings.contexts.map((ctx) => (
-                    <TouchableOpacity
-                      key={ctx}
-                      style={[styles.chip, selectedContext === ctx && styles.chipSelected]}
-                      onPress={() => setSelectedContext(selectedContext === ctx ? "" : ctx)}
-                    >
-                      <Text
-                        style={[
-                          styles.chipText,
-                          selectedContext === ctx && styles.chipTextSelected,
-                        ]}
-                      >
-                        {ctx}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-              </View>
-
-              <TouchableOpacity style={styles.modalButton} onPress={handleShadowInvest}>
-                <Text style={styles.modalButtonText}>Investir</Text>
+              <TouchableOpacity
+                style={styles.modalButton}
+                onPress={handleShadowInvest}
+              >
+                <Text style={styles.modalButtonText}>Confirmer l'investissement</Text>
               </TouchableOpacity>
-            </View>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
 
-      {/* Settings Modal */}
-      <Modal
-        visible={showSettingsModal}
-        animationType="slide"
-        transparent={true}
-        onRequestClose={() => setShowSettingsModal(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Paramètres Shadow Invest</Text>
-              <TouchableOpacity onPress={() => setShowSettingsModal(false)}>
-                <Ionicons name="close" size={24} color="#1E1E2D" />
+              <TouchableOpacity
+                style={[styles.secondaryButton, { marginTop: 12, borderWidth: 0 }]}
+                onPress={() => setShowShadowInvestModal(false)}
+              >
+                <Text style={[styles.secondaryButtonText, { color: "#8E8E93" }]}>Plus tard</Text>
               </TouchableOpacity>
-            </View>
-
-            <ScrollView style={styles.modalBody}>
-              <View style={styles.settingItem}>
-                <Text style={styles.settingLabel}>Limite quotidienne (FCFA)</Text>
-                <TextInput
-                  style={styles.input}
-                  value={shadowInvestSettings.maxAmountPerDay.toString()}
-                  onChangeText={(text) =>
-                    setShadowInvestSettings({
-                      ...shadowInvestSettings,
-                      maxAmountPerDay: parseFloat(text) || 0,
-                    })
-                  }
-                  keyboardType="numeric"
-                />
-              </View>
-
-              <View style={styles.settingItem}>
-                <Text style={styles.settingLabel}>Montant minimum (FCFA)</Text>
-                <TextInput
-                  style={styles.input}
-                  value={shadowInvestSettings.minAmount.toString()}
-                  onChangeText={(text) =>
-                    setShadowInvestSettings({
-                      ...shadowInvestSettings,
-                      minAmount: parseFloat(text) || 0,
-                    })
-                  }
-                  keyboardType="numeric"
-                />
-              </View>
-
-              <View style={styles.settingItem}>
-                <Text style={styles.settingLabel}>Montant maximum (FCFA)</Text>
-                <TextInput
-                  style={styles.input}
-                  value={shadowInvestSettings.maxAmount.toString()}
-                  onChangeText={(text) =>
-                    setShadowInvestSettings({
-                      ...shadowInvestSettings,
-                      maxAmount: parseFloat(text) || 0,
-                    })
-                  }
-                  keyboardType="numeric"
-                />
-              </View>
             </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Investment Advice Modal */}
@@ -952,6 +875,91 @@ Montant suggéré : 50 000 - 200 000 FCFA (maximum)`,
                   </View>
                 </>
               )}
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Manual Investment Modal */}
+      <Modal
+        visible={showManualInvestModal}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setShowManualInvestModal(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={styles.modalOverlay}
+        >
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Investissement Libre</Text>
+              <TouchableOpacity
+                onPress={() => {
+                  setShowManualInvestModal(false)
+                  setManualAmount("")
+                }}
+              >
+                <Ionicons name="close" size={24} color="#1E1E2D" />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView style={styles.modalBody} showsVerticalScrollIndicator={false}>
+              <View style={styles.modalSection}>
+                <Text style={styles.modalSectionTitle}>Où souhaitez-vous investir ?</Text>
+                <View style={styles.manualTypeContainer}>
+                  {investmentOptions.map((option) => (
+                    <TouchableOpacity
+                      key={option.id}
+                      style={[
+                        styles.manualTypeCard,
+                        selectedManualType?.id === option.id && styles.manualTypeCardActive
+                      ]}
+                      onPress={() => setSelectedManualType(option)}
+                    >
+                      <View style={[styles.manualTypeIcon, { backgroundColor: option.color }]}>
+                        <Ionicons name={option.icon as any} size={20} color="#FFFFFF" />
+                      </View>
+                      <Text style={[
+                        styles.manualTypeLabel,
+                        selectedManualType?.id === option.id && styles.manualTypeLabelActive
+                      ]}>
+                        {option.name}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </View>
+
+              <View style={styles.modalSection}>
+                <Text style={styles.modalSectionTitle}>Quel montant souhaitez-vous investir ?</Text>
+                <View style={styles.amountInputWrapper}>
+                  <TextInput
+                    style={styles.largeAmountInput}
+                    placeholder="0"
+                    value={manualAmount}
+                    onChangeText={setManualAmount}
+                    keyboardType="numeric"
+                    placeholderTextColor="#AEAEB2"
+                    autoFocus={true}
+                  />
+                  <Text style={styles.currencyLabel}>FCFA</Text>
+                </View>
+                <Text style={styles.balanceInfo}>
+                  Solde disponible : {balance.toLocaleString()} FCFA
+                </Text>
+              </View>
+
+              <TouchableOpacity
+                style={[
+                  styles.modalMainButton,
+                  (!manualAmount || parseFloat(manualAmount) <= 0 || parseFloat(manualAmount) > balance) && styles.modalButtonDisabled
+                ]}
+                onPress={handleManualInvest}
+                disabled={!manualAmount || parseFloat(manualAmount) <= 0 || parseFloat(manualAmount) > balance}
+              >
+                <Text style={styles.modalButtonText}>Confirmer l'investissement</Text>
+              </TouchableOpacity>
             </ScrollView>
           </View>
         </KeyboardAvoidingView>
@@ -1455,5 +1463,124 @@ const styles = StyleSheet.create({
     color: "#FF6B35",
     fontSize: 16,
     fontWeight: "600",
+  },
+  manualActionCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 20,
+    padding: 16,
+    flexDirection: "row",
+    alignItems: "center",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.1,
+    shadowRadius: 12,
+    elevation: 5,
+    borderWidth: 1,
+    borderColor: "#F2F2F7",
+  },
+  manualActionIconContainer: {
+    width: 48,
+    height: 48,
+    borderRadius: 14,
+    backgroundColor: "#FFF4E6",
+    alignItems: "center",
+    justifyContent: "center",
+    marginRight: 16,
+  },
+  manualActionContent: {
+    flex: 1,
+  },
+  manualActionTitle: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: "#1E1E2D",
+    marginBottom: 4,
+  },
+  manualActionSubtitle: {
+    fontSize: 12,
+    color: "#6E6E73",
+  },
+  modalSection: {
+    marginBottom: 24,
+  },
+  modalSectionTitle: {
+    fontSize: 16,
+    fontWeight: "600",
+    color: "#1E1E2D",
+    marginBottom: 16,
+  },
+  manualTypeContainer: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 10,
+  },
+  manualTypeCard: {
+    flex: 1,
+    minWidth: "45%",
+    backgroundColor: "#F2F2F7",
+    borderRadius: 12,
+    padding: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    borderWidth: 2,
+    borderColor: "transparent",
+  },
+  manualTypeCardActive: {
+    backgroundColor: "#FFFFFF",
+    borderColor: "#FF6B35",
+  },
+  manualTypeIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  manualTypeLabel: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: "#6E6E73",
+  },
+  manualTypeLabelActive: {
+    color: "#1E1E2D",
+  },
+  amountInputWrapper: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#F2F2F7",
+    borderRadius: 16,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+  },
+  largeAmountInput: {
+    flex: 1,
+    fontSize: 32,
+    fontWeight: "bold",
+    color: "#1E1E2D",
+    padding: 0,
+  },
+  currencyLabel: {
+    fontSize: 18,
+    fontWeight: "700",
+    color: "#FF6B35",
+    marginLeft: 10,
+  },
+  balanceInfo: {
+    marginTop: 8,
+    fontSize: 13,
+    color: "#8E8E93",
+    textAlign: "right",
+  },
+  modalMainButton: {
+    backgroundColor: "#1E1E2D",
+    borderRadius: 16,
+    paddingVertical: 18,
+    alignItems: "center",
+    marginTop: 8,
+  },
+  modalButtonDisabled: {
+    backgroundColor: "#AEAEB2",
+    opacity: 0.6,
   },
 })

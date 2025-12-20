@@ -51,6 +51,7 @@ export default function ChatbotScreen() {
   const [inputText, setInputText] = useState("")
   const [isListening, setIsListening] = useState(false)
   const [isSpeaking, setIsSpeaking] = useState(false)
+  const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null)
   const scrollViewRef = useRef<ScrollView>(null)
 
   useEffect(() => {
@@ -78,7 +79,7 @@ Votre solde actuel : ${balance.toLocaleString()} FCFA. Voulez-vous créer un dé
         .filter((t) => t.amount < 0)
         .reduce((sum, t) => sum + Math.abs(t.amount), 0)
       const totalBudget = budgetCategories.reduce((sum, cat) => sum + cat.limit, 0)
-      const percentage = totalBudget > 0 ? ((totalSpent / totalBudget) * 100).toFixed(1) : 0
+      const percentage = totalBudget > 0 ? ((totalSpent / totalBudget) * 100).toFixed(1) : "0"
 
       return `📊 Analyse de votre budget :
 
@@ -87,8 +88,8 @@ Votre solde actuel : ${balance.toLocaleString()} FCFA. Voulez-vous créer un dé
 • Utilisation : ${percentage}%
 
 ${parseFloat(percentage) > 80
-        ? "⚠️ Attention : Vous approchez de votre limite de budget !"
-        : "✅ Votre budget est bien géré."}
+          ? "⚠️ Attention : Vous approchez de votre limite de budget !"
+          : "✅ Votre budget est bien géré."}
 
 Catégories principales :
 ${budgetCategories.slice(0, 3).map((cat) => `• ${cat.name} : ${cat.limit.toLocaleString()} FCFA`).join("\n")}`
@@ -499,34 +500,49 @@ Ou utilisez les actions rapides ci-dessus ! 😊`
           timestamp: new Date(),
         }
         setMessages((prev) => [...prev, aiResponse])
-        
-        // Lire la réponse à voix haute
-        speakResponse(responseText)
+
+        // Auto-play removed
+        // speakResponse(responseText)
       }, 500)
     }
   }
 
-  const speakResponse = (text: string) => {
-    if (isSpeaking) {
+  const speakResponse = (text: string, messageId: string) => {
+    if (isSpeaking && speakingMessageId === messageId) {
       Speech.stop()
+      setIsSpeaking(false)
+      setSpeakingMessageId(null)
+    } else {
+      if (isSpeaking) {
+        Speech.stop()
+      }
+      setIsSpeaking(true)
+      setSpeakingMessageId(messageId)
+
+      const cleanText = text
+        .replace(/\*\*/g, "")
+        .replace(/\*/g, "")
+        .replace(/💡|💰|📊|📈|🎯|🔒|✅|⚠️|❌|😊|👋|🤖|✨/g, "")
+        .trim()
+
+      Speech.speak(cleanText, {
+        language: "fr-FR",
+        pitch: 1.0,
+        rate: 0.9,
+        onDone: () => {
+          setIsSpeaking(false)
+          setSpeakingMessageId(null)
+        },
+        onStopped: () => {
+          setIsSpeaking(false)
+          setSpeakingMessageId(null)
+        },
+        onError: () => {
+          setIsSpeaking(false)
+          setSpeakingMessageId(null)
+        },
+      })
     }
-    setIsSpeaking(true)
-    
-    // Nettoyer le texte pour la synthèse vocale (enlever les emojis et formatage)
-    const cleanText = text
-      .replace(/\*\*/g, "")
-      .replace(/\*/g, "")
-      .replace(/💡|💰|📊|📈|🎯|🔒|✅|⚠️|❌|😊|👋|🤖|✨/g, "")
-      .trim()
-    
-    Speech.speak(cleanText, {
-      language: "fr-FR",
-      pitch: 1.0,
-      rate: 0.9,
-      onDone: () => setIsSpeaking(false),
-      onStopped: () => setIsSpeaking(false),
-      onError: () => setIsSpeaking(false),
-    })
   }
 
   const handleVoiceInput = () => {
@@ -569,9 +585,9 @@ Ou utilisez les actions rapides ci-dessus ! 😊`
         timestamp: new Date(),
       }
       setMessages((prev) => [...prev, aiResponse])
-      
-      // Lire la réponse à voix haute
-      speakResponse(responseText)
+
+      // Auto-play removed
+      // speakResponse(responseText)
     }, 500)
   }
 
@@ -619,8 +635,20 @@ Ou utilisez les actions rapides ci-dessus ! 😊`
               ]}
             >
               {!message.isUser && (
-                <View style={styles.botIcon}>
-                  <Ionicons name="sparkles" size={16} color="#FFFFFF" />
+                <View style={styles.botHeaderContainer}>
+                  <View style={styles.botIcon}>
+                    <Ionicons name="sparkles" size={16} color="#FFFFFF" />
+                  </View>
+                  <TouchableOpacity
+                    onPress={() => speakResponse(message.text, message.id)}
+                    style={styles.audioButton}
+                  >
+                    <Ionicons
+                      name={speakingMessageId === message.id ? "volume-high" : "volume-medium-outline"}
+                      size={18}
+                      color={speakingMessageId === message.id ? "#FF6B35" : "#8E8E93"}
+                    />
+                  </TouchableOpacity>
                 </View>
               )}
               <Text
@@ -773,6 +801,19 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     marginTop: 2,
+  },
+  botHeaderContainer: {
+    flexDirection: 'column',
+    alignItems: 'center',
+    gap: 8,
+    marginRight: 4,
+  },
+  audioButton: {
+    padding: 4,
+    borderRadius: 12,
+    backgroundColor: '#F2F2F7',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   messageText: {
     fontSize: 15,

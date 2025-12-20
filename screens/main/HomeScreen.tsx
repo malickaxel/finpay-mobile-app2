@@ -1,15 +1,16 @@
 import { useState } from "react"
-import { View, Text, StyleSheet, SafeAreaView, StatusBar, ScrollView, TouchableOpacity, Image } from "react-native"
+import { View, Text, StyleSheet, SafeAreaView, StatusBar, ScrollView, TouchableOpacity, Image, Modal, Alert } from "react-native"
 import { Ionicons } from "@expo/vector-icons"
 import { useUser } from "../../contexts/UserContext"
 import { useNavigation } from "@react-navigation/native"
 import { useData } from "../../contexts/DataContext"
 
 export default function HomeScreen() {
-  const { userName } = useUser()
+  const { userName, logout } = useUser()
   const navigation = useNavigation()
   const { balance, notifications } = useData()
   const [isBalanceVisible, setIsBalanceVisible] = useState(true)
+  const [showUserMenu, setShowUserMenu] = useState(false)
   
   // Extraire le prénom pour la salutation
   const firstName = userName.split(" ")[0] || "Utilisateur"
@@ -28,18 +29,44 @@ export default function HomeScreen() {
       return "Bonne nuit"
     }
   }
+
+  const handleLogout = () => {
+    Alert.alert(
+      "Déconnexion",
+      "Êtes-vous sûr de vouloir vous déconnecter?",
+      [
+        {
+          text: "Annuler",
+          style: "cancel",
+          onPress: () => setShowUserMenu(false)
+        },
+        {
+          text: "Déconnecter",
+          style: "destructive",
+          onPress: async () => {
+            setShowUserMenu(false)
+            await logout()
+          }
+        }
+      ]
+    )
+  }
+
   return (
     <SafeAreaView style={styles.container}>
       <StatusBar barStyle="dark-content" />
       <ScrollView style={styles.scrollView} showsVerticalScrollIndicator={false}>
         {/* Header */}
         <View style={styles.header}>
-          <View style={styles.profileIcon}>
+          <TouchableOpacity
+            style={styles.profileIcon}
+            onPress={() => setShowUserMenu(true)}
+          >
             <Text style={styles.profileInitial}>
               {firstName.charAt(0).toUpperCase()}
             </Text>
-          </View>
-          <TouchableOpacity 
+          </TouchableOpacity>
+          <TouchableOpacity
             style={styles.notificationButton}
             onPress={() => {
               const parent = navigation.getParent()
@@ -56,6 +83,47 @@ export default function HomeScreen() {
             )}
           </TouchableOpacity>
         </View>
+
+        {/* User Menu Modal */}
+        <Modal
+          visible={showUserMenu}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setShowUserMenu(false)}
+        >
+          <TouchableOpacity
+            style={styles.modalOverlay}
+            activeOpacity={1}
+            onPress={() => setShowUserMenu(false)}
+          >
+            <View style={styles.userMenu}>
+              <View style={styles.userMenuHeader}>
+                <View style={styles.userMenuProfileIcon}>
+                  <Text style={styles.userMenuProfileInitial}>
+                    {firstName.charAt(0).toUpperCase()}
+                  </Text>
+                </View>
+                <View style={styles.userMenuInfo}>
+                  <Text style={styles.userMenuName}>{userName || "Utilisateur"}</Text>
+                  <Text style={styles.userMenuGreeting}>{getGreeting()}</Text>
+                </View>
+              </View>
+
+              <View style={styles.userMenuDivider} />
+
+              <TouchableOpacity
+                style={styles.userMenuItem}
+                onPress={handleLogout}
+              >
+                <View style={styles.userMenuItemIcon}>
+                  <Ionicons name="log-out-outline" size={22} color="#EF4444" />
+                </View>
+                <Text style={styles.userMenuItemTextLogout}>Se déconnecter</Text>
+                <Ionicons name="chevron-forward" size={20} color="#EF4444" />
+              </TouchableOpacity>
+            </View>
+          </TouchableOpacity>
+        </Modal>
 
         {/* Greeting */}
         <Text style={styles.greeting}>{getGreeting()}, {firstName}</Text>
@@ -479,5 +547,81 @@ const styles = StyleSheet.create({
     color: "#8E8E93",
     lineHeight: 16,
     flexWrap: "wrap",
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0, 0, 0, 0.5)",
+    justifyContent: "flex-start",
+    paddingTop: 60,
+    paddingHorizontal: 20,
+  },
+  userMenu: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 16,
+    padding: 16,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.15,
+    shadowRadius: 12,
+    elevation: 8,
+  },
+  userMenuHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingVertical: 8,
+  },
+  userMenuProfileIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: "#1E1E2D",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  userMenuProfileInitial: {
+    fontSize: 20,
+    fontWeight: "700",
+    color: "#FFFFFF",
+  },
+  userMenuInfo: {
+    flex: 1,
+  },
+  userMenuName: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: "#1E1E2D",
+    marginBottom: 2,
+  },
+  userMenuGreeting: {
+    fontSize: 13,
+    color: "#6B7280",
+  },
+  userMenuDivider: {
+    height: 1,
+    backgroundColor: "#E5E7EB",
+    marginVertical: 12,
+  },
+  userMenuItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingVertical: 12,
+    paddingHorizontal: 8,
+    borderRadius: 8,
+    gap: 12,
+  },
+  userMenuItemIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    backgroundColor: "#FEE2E2",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  userMenuItemTextLogout: {
+    flex: 1,
+    fontSize: 15,
+    fontWeight: "600",
+    color: "#EF4444",
   },
 })
