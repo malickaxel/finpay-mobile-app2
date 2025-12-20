@@ -448,8 +448,8 @@ Montant suggéré : 50 000 - 200 000 FCFA (maximum)`,
 
   const handleShadowInvest = () => {
     if (!shadowInvestSettings.enabled) {
-      Alert.alert("Shadow Invest désactivé", "Activez Shadow Invest dans les paramètres pour l'utiliser.")
-      return
+      // Auto-activer Shadow Invest si nécessaire
+      setShadowInvestEnabled(true)
     }
 
 
